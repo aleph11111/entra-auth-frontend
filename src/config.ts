@@ -2,7 +2,7 @@ import type { NextAuthConfig } from "next-auth";
 import type { JWT } from "next-auth/jwt";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
 import Credentials from "next-auth/providers/credentials";
-import { SignJWT } from "jose";
+import { SignJWT, decodeJwt } from "jose";
 
 // Parameterized lift of controlling-app frontend/src/lib/auth.config.ts.
 // Behaviour (ADR-0040 id_token forwarding, ADR-0048 silent refresh + idle/
@@ -13,8 +13,12 @@ export const DEV_BYPASS_PROVIDER_ID = "dev-bypass";
 
 const DEFAULT_SCOPE = "openid profile email offline_access";
 const REFRESH_SKEW_SECONDS = 60;
+// Entra authorities that accept more than one tenant. Auth.js validates `iss`
+// against the issuer of the returned token's own `tid` for these.
+const MULTI_TENANT_AUTHORITIES = new Set(["organizations", "common"]);
 
 export interface CreateAuthConfigOptions {
+  /** `tenantId`: a directory ID, or `organizations` for a multi-tenant app registration. */
   azure: { tenantId: string; clientId: string; clientSecret: string };
   authSecret: string;
   devBypass?: { enabled: boolean; secret: string };
@@ -22,6 +26,9 @@ export interface CreateAuthConfigOptions {
   scope?: string;
   cookieName?: string;
   authUrl?: string;
+  /** `Secure` flag and `__Secure-` prefix of the session cookie. Default: the scheme of
+   *  `authUrl` / `AUTH_URL`; with neither set (one deployment, many hosts) secure in production. */
+  secureCookies?: boolean;
 }
 
 function nowSeconds(): number {
@@ -62,10 +69,15 @@ export function createAuthConfig(opts: CreateAuthConfigOptions): NextAuthConfig 
   // Exchange the stored refresh token for a fresh id_token at the Entra token
   // endpoint. Entra rotates the refresh token, so persist the new one. On any
   // failure mark the token in error so the session callback can surface it.
+  // With a multi-tenant authority the refresh goes to the tenant that issued the
+  // current id_token, so a guest account is never refreshed into its home tenant.
   async function refreshIdToken(token: JWT): Promise<JWT> {
     try {
+      const authority = MULTI_TENANT_AUTHORITIES.has(tenantId)
+        ? ((decodeJwt(token.idToken as string).tid as string | undefined) ?? tenantId)
+        : tenantId;
       const response = await fetch(
-        `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`,
+        `https://login.microsoftonline.com/${authority}/oauth2/v2.0/token`,
         {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -94,8 +106,11 @@ export function createAuthConfig(opts: CreateAuthConfigOptions): NextAuthConfig 
     }
   }
 
-  const secureSource = opts.authUrl ?? process.env.AUTH_URL ?? process.env.NEXTAUTH_URL ?? "";
-  const useSecureCookies = secureSource.startsWith("https://");
+  // `||`: compose passes an unset optional variable as an empty string.
+  const secureSource = opts.authUrl || process.env.AUTH_URL || process.env.NEXTAUTH_URL;
+  const useSecureCookies =
+    opts.secureCookies ??
+    (secureSource ? secureSource.startsWith("https://") : process.env.NODE_ENV === "production");
   const cookiePrefix = useSecureCookies ? "__Secure-" : "";
   const cookieName = opts.cookieName ?? "authjs.session-token";
 

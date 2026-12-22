@@ -1,6 +1,6 @@
 {
   "name": "@cb/entra-auth-frontend",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Microsoft Entra ID auth for Next.js App Router apps (Auth.js v5) — part of the @cb/* baseline toolkit.",
   "type": "module",
   "main": "./dist/index.js",

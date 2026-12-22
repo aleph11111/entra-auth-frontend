@@ -4,7 +4,7 @@ Microsoft Entra ID authentication for Next.js App Router apps, on Auth.js v5.
 Part of the `@cb/*` baseline toolkit. Install by git tag — there is no registry.
 
 ```bash
-npm i "git+ssh://git@github.com/aleph11111/entra-auth-frontend.git#v0.1.0"
+npm i "git+ssh://git@github.com/aleph11111/entra-auth-frontend.git#v0.2.0"
 ```
 
 Peer deps: `next >=16`, `next-auth@^5.0.0-beta.32`.
@@ -69,6 +69,23 @@ import { DEV_BYPASS_PROVIDER_ID } from "@cb/entra-auth-frontend";
 // const providers = await getProviders();
 // const devBypassAvailable = Boolean(providers?.[DEV_BYPASS_PROVIDER_ID]);
 ```
+
+## Several Entra tenants, several hosts (since v0.2.0)
+
+- **Tenants:** set `azure.tenantId` to `organizations` (the registration must be
+  multi-tenant). Auth.js checks `iss` against the issuer of the token's own `tid`, and the
+  silent refresh goes to that tenant. Which tenants may use the app is the backend's
+  decision (`oidc_allowed_tenant_ids` in `cb-entra-auth-backend`).
+- **Hosts:** leave `AUTH_URL` unset and wrap the route handlers, so each sign-in returns to
+  the host it started on. The reverse proxy must set `X-Forwarded-Host` and
+  `X-Forwarded-Proto`, and every host needs its own redirect URI in the registration.
+  ```ts
+  const nextAuth = NextAuth(createAuthConfig({ ... }));
+  export const { auth } = nextAuth;
+  export const handlers = withForwardedOrigin(nextAuth.handlers);
+  ```
+- **Cookies:** without `AUTH_URL` the session cookie is `Secure` with the `__Secure-` prefix
+  in production builds (before v0.2.0 it silently was not). Override with `secureCookies`.
 
 ## Env vars
 
